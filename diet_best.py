@@ -306,7 +306,8 @@ def solve(config):
                     for j in range(n):
                         mapped[order[j]] = chosen[j]
                     for j in range(n_all):
-                        lines.append(f"{orig_names[j]}\t{mapped[j]}")
+                        if mapped[j]:
+                            lines.append(f"{orig_names[j]}\t{mapped[j]}")
                     out("\n".join(lines) + "\n")
                 else:
                     key = (cost, z, sum(chosen))
@@ -336,7 +337,8 @@ def solve(config):
     if not all_mode and best_counts is not None:
         lines = [goal]
         for j in range(n_all):
-            lines.append(f"{orig_names[j]}\t{best_counts[j]}")
+            if best_counts[j]:
+                lines.append(f"{orig_names[j]}\t{best_counts[j]}")
         out("\n".join(lines) + "\n")
 
 
