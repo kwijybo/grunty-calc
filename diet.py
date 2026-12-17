@@ -1,4 +1,5 @@
 #!/usr/bin/python3
+import sys
 from typing import NamedTuple, Tuple
 from yaml import safe_load
 from functools import lru_cache
@@ -113,33 +114,174 @@ def consume(old: Pantry, food_name: str) -> Pantry:
     return tuple(map(map_shelf, old))
 
 
-def r(kid: Grunty, pantry: Pantry, server: Server, goal: str):
-    if kid.size >= server.size:
-        if getType(kid.traits, server) == goal:
-            print(goal)
-            for shelf in pantry:
-                print(f'{shelf.name}\t{shelf.consumed}')
+def matches(traits, server, goal):
+    other = server.bounds
+    normals = (
+        traits[0] - other[0],
+        traits[1] - other[1],
+        traits[2] - other[2],
+        traits[3] - other[3],
+        traits[4] - other[4],
+    )
+    for i in normals:
+        if i < 0 or i > server.range:
+            return goal == "noble"
+    for i in normals:
+        if i < 3 or i > (server.range - 3):
+            return goal == server.secondary
+    return goal == server.primary
+
+
+def solve(config):
+    servername = config["server"].lower()
+    if servername not in servers:
+        print("Invalid server %s" % config["server"])
+        exit(1)
+    server = servers[servername]
+    goal = config["goal"].lower()
+    if goal not in [servers[x].primary for x in servers] + [servers[x].secondary for x in servers] + ["noble"]:
+        print("Invalid grunty type %s" % config["goal"])
+        exit(1)
+    if goal not in (server.primary, server.secondary, "noble"):
         return
 
-    for shelf in pantry:
-        if shelf.consumed < shelf.total:
-            new_pantry = consume(pantry, shelf.name)
-            new_kid = eat(kid, shelf.food)
-            r(new_kid, new_pantry, server, goal)
+    pantry = stock(config["food"])
+    names = [s.name for s in pantry]
+    sizes = [s.food.size for s in pantry]
+    traits = [s.food.traits for s in pantry]
+    raw_counts = [s.total for s in pantry]
+    n = len(pantry)
+    cap = server.size
+    bounds = server.bounds
+
+    available_sizes = [sizes[i] for i in range(n) if raw_counts[i] > 0]
+    max_item_size = max(available_sizes) if available_sizes else 1
+    total_hi = cap + max_item_size - 1
+    counts = [min(max(raw_counts[i], 0), total_hi // sizes[i]) for i in range(n)]
+
+    min_suf = [None] * (n + 1)
+    max_suf = [None] * (n + 1)
+    base_min = [None] * (total_hi + 1)
+    base_max = [None] * (total_hi + 1)
+    base_min[0] = [0, 0, 0, 0, 0]
+    base_max[0] = [0, 0, 0, 0, 0]
+    min_suf[n] = base_min
+    max_suf[n] = base_max
+
+    for i in range(n - 1, -1, -1):
+        sz = sizes[i]
+        tr = traits[i]
+        maxc = counts[i]
+        next_min = min_suf[i + 1]
+        next_max = max_suf[i + 1]
+        cur_min = [None] * (total_hi + 1)
+        cur_max = [None] * (total_hi + 1)
+        for s in range(total_hi + 1):
+            minv = [None] * 5
+            maxv = [None] * 5
+            ok = False
+            maxk = min(maxc, s // sz)
+            for k in range(maxk + 1):
+                ps = s - k * sz
+                pmin = next_min[ps]
+                if pmin is None:
+                    continue
+                pmax = next_max[ps]
+                ok = True
+                for d in range(5):
+                    a = pmin[d] + k * tr[d]
+                    b = pmax[d] + k * tr[d]
+                    if minv[d] is None or a < minv[d]:
+                        minv[d] = a
+                    if maxv[d] is None or b > maxv[d]:
+                        maxv[d] = b
+            if ok:
+                cur_min[s] = minv
+                cur_max[s] = maxv
+        min_suf[i] = cur_min
+        max_suf[i] = cur_max
+
+    suffix_size2 = [0] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        suffix_size2[i] = suffix_size2[i + 1] + (counts[i] if sizes[i] == 2 else 0)
+
+    if goal == "noble":
+        lows = None
+        highs = None
+    else:
+        if goal == server.primary:
+            lows = [bounds[d] + 3 for d in range(5)]
+            highs = [bounds[d] + server.range - 3 for d in range(5)]
+        else:
+            lows = [bounds[d] for d in range(5)]
+            highs = [bounds[d] + server.range for d in range(5)]
+
+    out = sys.stdout.write
+    chosen = [0] * n
+
+    def viable(i, z, t, has2):
+        min_i = min_suf[i]
+        max_i = max_suf[i]
+        for total in (cap, cap + 1):
+            if total > total_hi or total < z:
+                continue
+            r = total - z
+            if r > total_hi:
+                continue
+            pmin = min_i[r]
+            if pmin is None:
+                continue
+            if total > cap and not has2 and suffix_size2[i] == 0:
+                continue
+            pmax = max_i[r]
+            if goal == "noble":
+                possible = False
+                for d in range(5):
+                    if t[d] + pmin[d] <= bounds[d] - 1 or t[d] + pmax[d] >= bounds[d] + server.range + 1:
+                        possible = True
+                        break
+                if not possible:
+                    continue
+            else:
+                possible = True
+                for d in range(5):
+                    if t[d] + pmax[d] < lows[d] or t[d] + pmin[d] > highs[d]:
+                        possible = False
+                        break
+                if not possible:
+                    continue
+            return True
+        return False
+
+    def dfs(i, z, t, has2):
+        if not viable(i, z, t, has2):
+            return
+        if i == n:
+            if (z == cap or (z == cap + 1 and has2)) and matches(t, server, goal):
+                lines = [goal]
+                for j in range(n):
+                    lines.append(f"{names[j]}\t{chosen[j]}")
+                out("\n".join(lines) + "\n")
+            return
+        sz = sizes[i]
+        tr = traits[i]
+        maxk = min(counts[i], (total_hi - z) // sz)
+        for k in range(maxk + 1):
+            chosen[i] = k
+            nt = (
+                t[0] + k * tr[0],
+                t[1] + k * tr[1],
+                t[2] + k * tr[2],
+                t[3] + k * tr[3],
+                t[4] + k * tr[4],
+            )
+            dfs(i + 1, z + k * sz, nt, has2 or (sz == 2 and k > 0))
+        chosen[i] = 0
+
+    dfs(0, 0, (0, 0, 0, 0, 0), False)
 
 
 if __name__ == "__main__":
     with open("config.yml") as cfgfile:
         config = safe_load(cfgfile)
-        servername = config["server"].lower()
-        if servername not in servers:
-            print("Invalid server %s" % config["server"])
-            exit(1)
-        server = servers[servername]
-        goal = config["goal"].lower()
-        if goal not in [servers[x].primary for x in servers] + [servers[x].secondary for x in servers] + ["noble"]:
-            print("Invalid grunty type %s" % config["goal"])
-            exit(1)
-    pantry = stock(config["food"])
-    baby = Grunty(0, Traits(0, 0, 0, 0, 0))
-    r(baby, pantry, server, goal)
+    solve(config)
