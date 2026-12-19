@@ -133,21 +133,8 @@ def matches(traits, server, goal):
     return goal == server.primary
 
 
-def solve(config):
-    servername = config["server"].lower()
-    if servername not in servers:
-        print("Invalid server %s" % config["server"])
-        exit(1)
-    server = servers[servername]
-    goal = config["goal"].lower()
-    if goal not in [servers[x].primary for x in servers] + [servers[x].secondary for x in servers] + ["noble"]:
-        print("Invalid grunty type %s" % config["goal"])
-        exit(1)
-    if goal not in (server.primary, server.secondary, "noble"):
-        return
-
-    all_mode = "--all" in sys.argv[1:]
-    pantry = stock(config["food"])
+def find_best(food_counts, server, goal):
+    pantry = stock(food_counts)
     orig_names = [s.name for s in pantry]
     orig_sizes = [s.food.size for s in pantry]
     orig_traits = [s.food.traits for s in pantry]
@@ -162,7 +149,7 @@ def solve(config):
     truncated = [min(max(orig_totals[i], 0), total_hi // orig_sizes[i]) for i in range(n_all)]
     active = [i for i in range(n_all) if truncated[i] > 0]
     if not active:
-        return
+        return None
     order = sorted(active, key=lambda i: (orig_totals[i], i))
 
     names = [orig_names[i] for i in order]
@@ -247,7 +234,6 @@ def solve(config):
             lows = [bounds[d] for d in range(5)]
             highs = [bounds[d] + server.range for d in range(5)]
 
-    out = sys.stdout.write
     chosen = [0] * n
     best_key = None
     best_counts = None
@@ -284,8 +270,6 @@ def solve(config):
                         break
                 if not possible:
                     continue
-            if all_mode:
-                return 0
             lb = cost_suf[i][r]
             if best_lb is None or lb < best_lb:
                 best_lb = lb
@@ -296,26 +280,16 @@ def solve(config):
         lb = viable(i, z, t, has2)
         if lb is None:
             return
-        if not all_mode and best_key is not None and cost + lb > best_key[0]:
+        if best_key is not None and cost + lb > best_key[0]:
             return
         if i == n:
             if (z == cap or (z == cap + 1 and has2)) and matches(t, server, goal):
-                if all_mode:
-                    lines = [goal]
-                    mapped = [0] * n_all
+                key = (cost, z, sum(chosen))
+                if best_key is None or key < best_key:
+                    best_key = key
+                    best_counts = [0] * n_all
                     for j in range(n):
-                        mapped[order[j]] = chosen[j]
-                    for j in range(n_all):
-                        if mapped[j]:
-                            lines.append(f"{orig_names[j]}\t{mapped[j]}")
-                    out("\n".join(lines) + "\n")
-                else:
-                    key = (cost, z, sum(chosen))
-                    if best_key is None or key < best_key:
-                        best_key = key
-                        best_counts = [0] * n_all
-                        for j in range(n):
-                            best_counts[order[j]] = chosen[j]
+                        best_counts[order[j]] = chosen[j]
             return
         sz = sizes[i]
         tr = traits[i]
@@ -334,12 +308,42 @@ def solve(config):
         chosen[i] = 0
 
     dfs(0, 0, (0, 0, 0, 0, 0), False, 0)
-    if not all_mode and best_counts is not None:
-        lines = [goal]
-        for j in range(n_all):
-            if best_counts[j]:
-                lines.append(f"{orig_names[j]}\t{best_counts[j]}")
-        out("\n".join(lines) + "\n")
+    return best_counts
+
+
+def solve(config):
+    food_counts = config["food"]
+    all_mode = "--all" in sys.argv[1:]
+    orig_names = [s.name for s in stock(food_counts)]
+    if all_mode:
+        combos = []
+        for servername, server in servers.items():
+            for goal in (server.primary, server.secondary, "noble"):
+                combos.append((servername, server, goal))
+    else:
+        servername = config["server"].lower()
+        if servername not in servers:
+            print("Invalid server %s" % config["server"])
+            exit(1)
+        server = servers[servername]
+        goal = config["goal"].lower()
+        if goal not in [servers[x].primary for x in servers] + [servers[x].secondary for x in servers] + ["noble"]:
+            print("Invalid grunty type %s" % config["goal"])
+            exit(1)
+        if goal not in (server.primary, server.secondary, "noble"):
+            return
+        combos = [(servername, server, goal)]
+
+    out = sys.stdout.write
+    for servername, server, goal in combos:
+        best_counts = find_best(food_counts, server, goal)
+        if best_counts is not None:
+            header = (f"{servername} {goal}" if all_mode else goal).upper()
+            lines = [header]
+            for j in range(len(orig_names)):
+                if best_counts[j]:
+                    lines.append(f"{orig_names[j]}\t{best_counts[j]}")
+            out("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":
