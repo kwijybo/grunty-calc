@@ -53,7 +53,7 @@ def getType(traits: Traits, server: Server) -> str:
 
 servers = {
     "theta": Server(Traits(  0, -5, 10,  5, -5), "iron",   "poison", 30),
-    "lamda": Server(Traits( 10,  0,  5,  5, -5), "bony",   "snakey"),
+    "lambda": Server(Traits( 10,  0,  5,  5, -5), "bony",   "snakey"),
     "sigma": Server(Traits(  5,  5, -5, 10,  0), "aqua",   "milky"),
     "omega": Server(Traits(  0,  5, -5,  5, 10), "rocker", "woody"),
     }
